@@ -5,6 +5,7 @@ Talk and Claude takes the action, like OpenAI Skydive!
 Hold right option to speak, let go and Claude takes action. This worked surprisingly well when I used it with Sonnet 5.5!
 It is a menu bar app.
 
+Everything below is typed by Claude Opus 5.5:
 
 Dive starts the unmodified `claude -p` CLI with your Claude subscription and gives it one MCP server: Dive's own screen tools.
 Claude takes screenshots, clicks, types, and draws on the screen while you watch. Press Esc twice to stop it.
