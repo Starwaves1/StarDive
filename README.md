@@ -1,4 +1,4 @@
-# Dive
+# Star Dive
 
 Talk to your Mac. Claude operates it.
 
