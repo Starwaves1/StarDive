@@ -77,7 +77,7 @@ The MCP server runs as a child of Stardive.app, so the app's grants cover it.
 | --- | --- |
 | Hold right Option | Stardive listens. Let go to send what you said. |
 | Double-tap right Command | Starts or ends a hands-free call. Each tap must be the key alone. |
-| Esc, Esc (within 0.6 s), or "stop" said on its own | Stops the task. On a call, the call stays on. |
+| Esc, Esc (within 0.6 s), or "stop" said on its own ("stop", "oh stop", "stop it") | Stops the task. On a call, the call stays on. |
 | Your own click, or a drag over 150 pt, during a task | Stops the task, even in password fields where macOS secure input hides keys. The panel and menu also have **Stop**. |
 | Speak while a task runs, or up to 3 minutes after it ends | Your words go to the same Claude session as a follow-up. |
 
@@ -85,10 +85,8 @@ Settings can move the talk key (right ⌥, ⌘ or ⌃, or F13 to F20) and the ca
 
 ### Replies and the panel
 
-Claude's replies show as a small bubble beside the pointer. A reply during a task fades after 250 ms per word, and
-at least 3 seconds. A task's final reply stays until you move the pointer 100 pt away or speak. A question stays
-until you answer it or stop the task. Long replies (over 12 words or 80 characters by default) are cut to their
-last question or their first sentence, and Claude is told to keep the next one shorter. Claude can also place a
+Claude's replies show as a small bubble beside the pointer, sized to fit the whole reply. Each one goes after 10
+seconds, when you speak, or 1.5 seconds after Claude's next action. Claude can also place a
 bubble next to something on screen, and circle, arrow or label things on a click-through drawing layer.
 
 The panel shows this run's chat: your words, Claude's full replies, and its steps (typed text is counted, not
@@ -103,17 +101,17 @@ meant for it. Say "end call" or "hang up", or tell Claude you're done.
 - **Wake word**, off by default. When on, Stardive acts only on what starts with "Stardive" ("hey Stardive",
   "OK Stardive"). Stop and end-call phrases work without it.
 - **Auto-pause**, on by default. When another app is on a call, or you are dictating with Wispr Flow or macOS
-  dictation, Stardive stops listening until it ends. A call app means any app using the microphone, or audio from
-  Discord, Zoom, FaceTime, Teams, Slack or Signal.
+  dictation, Stardive stops listening until it ends. A call means another app using the microphone. A call that was
+  already on when you started Stardive's doesn't pause it.
 
 ### Voice engine and settings
 
-Voice engine: `auto`, `wispr` or `apple`. With `auto`, push-to-talk uses Wispr Flow when it is running and you are
-not in a call, else Apple's on-device recognizer. Stardive opens Wispr Flow only through its two public
+Voice engine: `auto`, `wispr` or `apple`. With `auto`, holding the talk key uses Wispr Flow whenever it is running,
+else Apple's on-device recognizer. Calls always use Apple's. Stardive opens Wispr Flow only through its two public
 `wispr-flow://` links and reads nothing of Wispr's. Stardive plays and saves no audio.
 
 Settings (in the menu) are saved to `~/.local/share/stardive/settings.json` (mode 0600). Besides the keys and call
-options above: the model (Sonnet by default, Opus or Haiku), scripts, memory, bubble size, time and word limit,
+options above: the model (Sonnet by default, Opus or Haiku), scripts, memory, bubble size and time,
 showing the panel on each task, launch at login, Always grants, and usage. Light and dark follow the system; the
 accent colour comes from each display's wallpaper, or the system accent when "Match wallpaper" is off.
 

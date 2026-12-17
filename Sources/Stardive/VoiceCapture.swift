@@ -23,6 +23,7 @@ struct WisprApp: WisprLink {
 
 struct AppFocus: FocusTracker {
     func front() -> Int32? { NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    var stardiveActive: Bool { NSApp.isActive }
 
     func restore(_ pid: Int32) {
         guard pid != getpid(), let app = NSRunningApplication(processIdentifier: pid) else { return }
@@ -66,7 +67,8 @@ enum AudioProcesses {
     }
 }
 
-/// The listening pill beside the pointer. For Wispr it is also the text field Wispr pastes into.
+/// The listening pill beside the pointer. For Wispr it is also the text field Wispr pastes into, and only then can it
+/// become key: with Apple, Stardive never takes focus, so no system text-input UI can attach to the pill.
 @MainActor
 final class CaptureWindow: CapturePanel {
     private let panel = KeyPanel(contentRect: NSRect(origin: .zero, size: PillView.size), styleMask: .borderless, backing: .buffered, defer: false)
@@ -86,16 +88,27 @@ final class CaptureWindow: CapturePanel {
     }
 
     func show(_ listener: Listener) {
+        panel.acceptsKey = false
+        if panel.isKeyWindow, listener == .apple {
+            StardiveLog.shared.write("voice", "capture panel was key at an Apple hold; dropping its focus")
+            panel.makeFirstResponder(nil)
+        }
         pill.listener = listener
         let box = BubbleLayout.frame(PillView.size, placement: .pointer, pointer: NSEvent.globalPointer,
                                      screens: NSScreen.screens.map(\.displayBounds))
         pill.restyle(ThemeNow.theme, display: NSScreen.displayID(holding: box))
         panel.setFrame(NSScreen.cocoaRect(box), display: true)
+        panel.alphaValue = 1
         panel.orderFrontRegardless()
     }
 
+    /// `NSApp.activate()` is only a request since macOS 14, and the system refuses it while the user works in another app
+    /// (the user's key-down went to that app, not to Stardive), so the panel never became key and Wispr had nowhere to type.
+    /// The explicit form activates regardless (tested on macOS 26: panel key, real keystrokes land in the field,
+    /// and the yield-then-activate restore hands focus back).
     func focus() {
-        NSApp.activate()
+        panel.acceptsKey = true
+        NSApp.activate(ignoringOtherApps: true)
         panel.makeKeyAndOrderFront(nil)
         panel.makeFirstResponder(pill.field)
     }
@@ -103,11 +116,19 @@ final class CaptureWindow: CapturePanel {
     var isKey: Bool { NSApp.isActive && panel.isKeyWindow && panel.firstResponder === pill.field }
     var text: String { pill.field.string }
     func clearText() { pill.field.string = "" }
-    func hide() { panel.orderOut(nil) }
+    func conceal() { panel.alphaValue = 0 }
+
+    func hide() {
+        panel.acceptsKey = false
+        panel.orderOut(nil)
+        panel.alphaValue = 1
+    }
 }
 
 final class KeyPanel: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// Set only while Wispr needs the field focused.
+    var acceptsKey = false
+    override var canBecomeKey: Bool { acceptsKey }
 }
 
 /// "Listening…" with a tiny Wispr/Apple tag, drawn like a reply bubble.
@@ -133,7 +154,7 @@ final class PillView: NSView {
         field.drawsBackground = false
         field.font = .systemFont(ofSize: 14, weight: .semibold)
         field.textColor = .white
-        field.insertionPointColor = .white
+        field.insertionPointColor = .clear
         field.textContainer?.maximumNumberOfLines = 1
         field.textContainer?.lineBreakMode = .byTruncatingHead
         field.onChange = { [weak self] in self?.hint.isHidden = !($0.isEmpty) }
@@ -154,7 +175,6 @@ final class PillView: NSView {
         hint.textColor = text.withAlphaComponent(0.75)
         engineTag.textColor = text.withAlphaComponent(0.55)
         field.textColor = text
-        field.insertionPointColor = text
         needsDisplay = true
     }
 
@@ -167,8 +187,20 @@ final class PillView: NSView {
 }
 
 /// Stardive has no Edit menu, so Command-V (how Wispr pastes) is handled here.
+/// No text input context and a clear caret: macOS hangs its caret-side indicators (input source, dictation) on the
+/// focused field's input context, and a round system icon showed at this caret once Stardive took focus. Typed keys
+/// (should Wispr type rather than paste) are inserted directly.
 final class PasteField: NSTextView {
     var onChange: (String) -> Void = { _ in }
+
+    override var inputContext: NSTextInputContext? { nil }
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags.isDisjoint(with: [.command, .control]), let typed = event.characters, !typed.isEmpty,
+              typed.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) else { return super.keyDown(with: event) }
+        insertText(typed, replacementRange: NSRange(location: NSNotFound, length: 0))
+    }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,

@@ -105,7 +105,8 @@ struct CallRoutingTests {
         _ = c.heard("fill in the form", at: t0)
         let inside = c.heard("no I said the work address", at: t0 + 1)
         #expect(inside == .followUp("no I said the work address"))
-        let stop = c.heard("Never mind.", at: t0 + 2)
+        #expect(c.heard("Never mind.", at: t0 + 2) == .followUp("Never mind."))
+        let stop = c.heard("Stop.", at: t0 + 2)
         #expect(stop == .stop)
         c.stopped(pointer: .zero, at: t0 + 2)
         #expect(c.onCall)
@@ -167,6 +168,53 @@ struct CallRoutingTests {
         #expect(status == .listening(partial: ""))
         var off = CallStatus.off
         #expect(off.otherCall(true) == nil)
+    }
+}
+
+/// A call the user was already on when the user started Stardive's (say a Discord channel the user sits in) is the user's choice: it doesn't
+/// pause Stardive's call. The excuse is that app's alone, and it holds through a brief mute or device change; once the
+/// app has been off the mic for `releaseAfter`, its next call pauses.
+struct OtherCallWatchTests {
+    let start = Date(timeIntervalSince1970: 1_000)
+
+    /// One tick a second: the bundle ids on the mic at each tick.
+    func pauses(_ atStart: [String], _ ticks: [[String]]) -> [Bool] {
+        var watch = OtherCallWatch(presentAtStart: atStart, at: start)
+        return ticks.enumerated().map { i, ids in watch.pauses(ids, at: start + TimeInterval(i + 1)) }
+    }
+
+    @Test func aCallAlreadyGoingAtStartDoesNotPause() {
+        #expect(pauses(["discord"], [["discord"], ["discord"]]) == [false, false])
+    }
+
+    @Test func aCallThatStartsLaterPauses() {
+        #expect(pauses([], [[], ["discord"], []]) == [false, true, false])
+    }
+
+    @Test func aBriefMuteKeepsTheExcuse() {
+        let ticks: [[String]] = [["discord"], [], [], [], ["discord"]]
+        #expect(pauses(["discord"], ticks) == [false, false, false, false, false])
+    }
+
+    @Test func theExcuseEndsAfterTheAppIsOffTheMicForTheReleaseTime() {
+        let off = Array(repeating: [String](), count: Int(OtherCallWatch.releaseAfter))
+        #expect(pauses(["discord"], [["discord"]] + off + [["discord"]]).last == true)
+        let shorter = Array(off.dropLast(2))
+        #expect(pauses(["discord"], [["discord"]] + shorter + [["discord"]]).last == false)
+    }
+
+    @Test func anotherAppJoiningLaterPauses() {
+        #expect(pauses(["discord"], [["discord"], ["discord", "zoom"], ["discord"]]) == [false, true, false])
+    }
+
+    /// Processes with no bundle id are told apart by pid: one on the mic at start doesn't excuse a later one.
+    @Test func anUnbundledProcessJoiningLaterPauses() {
+        let first = AudioUser(pid: 41, bundleID: "", name: "", input: true)
+        let later = AudioUser(pid: 42, bundleID: "", name: "", input: true)
+        #expect(first.callKey != later.callKey)
+        #expect(pauses([first.callKey], [[first.callKey], [first.callKey, later.callKey]]) == [false, true])
+        let bundled = AudioUser(pid: 43, bundleID: "com.hnc.Discord", name: "Discord", input: true)
+        #expect(bundled.callKey == "com.hnc.Discord")
     }
 }
 

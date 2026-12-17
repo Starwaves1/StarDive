@@ -6,7 +6,8 @@ public enum Listener: String, Sendable {
     case apple = "Apple"
 }
 
-/// `voice_engine` in the config file.
+/// `voice_engine`: auto and wispr both mean Wispr Flow for push-to-talk whenever it runs (Apple otherwise); apple forces
+/// Apple on-device.
 public enum VoiceEngine: String, Sendable {
     case auto, wispr, apple
 }
@@ -58,6 +59,10 @@ public struct AudioUser: Sendable, Equatable {
     public init(pid: Int32, bundleID: String, name: String, input: Bool, output: Bool = false) {
         (self.pid, self.bundleID, self.name, self.input, self.output) = (pid, bundleID, name, input, output)
     }
+
+    /// Who this is for `OtherCallWatch`: the bundle id, or the pid for a process without one (else every unbundled
+    /// process would share "" and one on the mic at call start would excuse all the others).
+    public var callKey: String { bundleID.isEmpty ? "pid:\(pid)" : bundleID }
 }
 
 public enum CallDetector {
@@ -69,12 +74,6 @@ public enum CallDetector {
         "com.apple.accessibility.heard", "com.apple.universalaccessd", "com.apple.replayd",
     ]
 
-    /// Native call apps; any audio from them means a call. In a browser only the microphone counts.
-    static let callApps = [
-        "com.hnc.Discord", "us.zoom", "com.apple.FaceTime", "com.apple.avconferenced", "com.apple.TelephonyUtilities",
-        "com.microsoft.teams", "com.tinyspeck.slackmacgap", "org.whispersystems.signal-desktop",
-    ]
-
     /// Dictation apps (Wispr Flow, macOS dictation) with the mic open: the user is talking to them, not to Stardive.
     static let dictationApps = [wisprPrefix, "com.apple.inputmethod.ironwood", "com.apple.DictationIM", "com.apple.SpeechRecognitionCore"]
 
@@ -82,25 +81,29 @@ public enum CallDetector {
         users.contains { user in user.input && dictationApps.contains { user.bundleID.hasPrefix($0) } }
     }
 
-    /// The process that makes this a call, if any.
+    /// The process that makes this a call, if any: another app holding the microphone. Audio out alone doesn't count
+    /// (Discord plays notifications and streams with no call).
     public static func call(among users: [AudioUser], stardivePID: Int32) -> AudioUser? {
-        users.first { user in
-            guard user.pid != stardivePID, !user.bundleID.hasPrefix(wisprPrefix), !background.contains(user.bundleID) else { return false }
-            let callApp = callApps.contains { user.bundleID.hasPrefix($0) }
-            return user.input || (callApp && user.output)
+        callers(among: users, stardivePID: stardivePID).first
+    }
+
+    /// Every other app holding the microphone.
+    public static func callers(among users: [AudioUser], stardivePID: Int32) -> [AudioUser] {
+        users.filter { user in
+            user.input && user.pid != stardivePID && !user.bundleID.hasPrefix(wisprPrefix) && !background.contains(user.bundleID)
         }
     }
 }
 
+/// Push-to-talk's engine. Another app's call doesn't matter here (Wispr only listens while the user holds the key); it only
+/// pauses Stardive's own call mode, which always listens with Apple on-device.
 public enum VoiceChoice {
-    public static func choose(_ engine: VoiceEngine, wisprRunning: Bool, call: AudioUser?) -> (listener: Listener, reason: String) {
+    public static func choose(_ engine: VoiceEngine, wisprRunning: Bool) -> (listener: Listener, reason: String) {
         switch engine {
-        case .apple: return (.apple, "voice_engine = apple")
-        case _ where !wisprRunning: return (.apple, "Wispr Flow isn't running")
-        case .wispr: return (.wispr, "voice_engine = wispr")
-        case .auto:
-            if let call { return (.apple, "in a call (\(call.name.isEmpty ? call.bundleID : call.name))") }
-            return (.wispr, "not in a call")
+        case .apple: (.apple, "voice_engine = apple")
+        case _ where !wisprRunning: (.apple, "Wispr Flow isn't running")
+        case .auto, .wispr: (.wispr, "Wispr Flow is running")
         }
     }
 }
+

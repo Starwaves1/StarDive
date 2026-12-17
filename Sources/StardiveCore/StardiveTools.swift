@@ -427,8 +427,7 @@ public struct StardiveTools: Sendable {
             case .near: "beside the tail point"
             case .at(let p): "at pt (\(Int(p.x)), \(Int(p.y)))"
             }
-            guard Glance.isTooLong(text) else { return "said \(text.count) characters \(place)" }
-            return "said \(text.count) characters \(place), cut to \"\(Glance.trim(text))\". Keep replies ≤8 words"
+            return "said \(text.count) characters \(place)"
         case "clear_drawings":
             let reply = try await overlay.send(.clear)
             if let error = reply.error { throw DesktopError(error) }

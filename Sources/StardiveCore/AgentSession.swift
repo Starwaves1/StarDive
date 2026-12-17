@@ -28,25 +28,36 @@ public final class AgentSession: @unchecked Sendable {
     public enum SessionError: Error, Equatable {
         case notRunning
         case spawnFailed(errno: Int32)
+        /// claude didn't read the message within `sendTimeout`.
+        case timedOut
+        /// An earlier send stopped partway, so claude's stdin ends in half a line: anything sent now would be read as
+        /// part of it. The session is of no further use; stop it and start another.
+        case brokenStream
     }
 
     private let command: Command
     private let onEvent: @Sendable (AgentEvent) -> Void
     private let onExit: @Sendable (State) -> Void
     private let lock = NSLock()
+    /// Keeps two messages from interleaving while one waits for room in the pipe.
+    private let sendLock = NSLock()
     private var _state: State = .notStarted
     private var _pid: pid_t = 0
     private var stdinFD: Int32 = -1
     private var _stderrTail = Data()
+    private var broken = false
+    private let sendTimeout: Duration
 
     public init(
         command: Command,
         onEvent: @escaping @Sendable (AgentEvent) -> Void,
-        onExit: @escaping @Sendable (State) -> Void = { _ in }
+        onExit: @escaping @Sendable (State) -> Void = { _ in },
+        sendTimeout: Duration = AgentSession.sendTimeout
     ) {
         self.command = command
         self.onEvent = onEvent
         self.onExit = onExit
+        self.sendTimeout = sendTimeout
     }
 
     public var state: State { lock.withLock { _state } }
@@ -65,20 +76,36 @@ public final class AgentSession: @unchecked Sendable {
         }
     }
 
+    /// How long a message may wait for claude to read stdin (it reads nothing while it starts up).
+    public static let sendTimeout: Duration = .seconds(30)
+
+    /// Blocks until the whole message is in the pipe. stdin is non-blocking so that Stop never waits on a full pipe:
+    /// when it is full the lock is let go between tries, and a Stop meanwhile ends the send with `notRunning`.
+    /// A send that fails after writing part of the message leaves the session broken: later sends throw `brokenStream`.
     public func send(_ text: String, jpeg: Data? = nil) throws {
-        try lock.withLock {
-            guard _state == .running, stdinFD >= 0 else { throw SessionError.notRunning }
-            let data = StreamJSON.userMessage(text, jpeg: jpeg)
-            let ok = data.withUnsafeBytes { buf in
-                var offset = 0
-                while offset < buf.count {
-                    let n = write(stdinFD, buf.baseAddress! + offset, buf.count - offset)
-                    if n <= 0 { return false }
+        let data = StreamJSON.userMessage(text, jpeg: jpeg)
+        let deadline = ContinuousClock.now + sendTimeout
+        try sendLock.withLock {
+            guard !lock.withLock({ broken }) else { throw SessionError.brokenStream }
+            var offset = 0
+            do {
+                while offset < data.count {
+                    let n: Int = try lock.withLock {
+                        guard _state == .running, stdinFD >= 0 else { throw SessionError.notRunning }
+                        let n = data.withUnsafeBytes { write(stdinFD, $0.baseAddress! + offset, $0.count - offset) }
+                        guard n > 0 || errno == EAGAIN else { throw SessionError.notRunning }
+                        return max(n, 0)
+                    }
                     offset += n
+                    if n == 0 {
+                        guard ContinuousClock.now < deadline else { throw SessionError.timedOut }
+                        usleep(10_000)
+                    }
                 }
-                return true
+            } catch {
+                if offset > 0 { lock.withLock { broken = true } }
+                throw error
             }
-            if !ok { throw SessionError.notRunning }
         }
     }
 

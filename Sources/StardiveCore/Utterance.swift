@@ -2,8 +2,8 @@ import Foundation
 
 /// What a short utterance means on its own, decided locally without asking Claude.
 public enum Utterance {
-    static let stopWords: Set<String> = ["stop", "cancel", "wait", "no", "nope", "dont", "nevermind"]
-    static let stopFillers: Set<String> = ["it", "please", "hold", "on", "never", "mind", "that"]
+    /// Around "stop": politeness and the words people say before it ("no, stop it", "wait, stop").
+    static let stopFillers: Set<String> = ["it", "please", "now", "no", "oh", "wait", "hey", "ok", "okay", "just", "that"]
     static let answerWords: Set<String> = ["the", "one", "that", "this", "first", "second", "third", "fourth", "last", "other",
                                            "top", "bottom", "left", "right", "both", "neither", "none", "two", "three", "four",
                                            "1", "2", "3", "4", "yes", "no", "yeah", "nope", "ok", "okay", "sure", "please"]
@@ -17,14 +17,13 @@ public enum Utterance {
             .filter { !$0.isEmpty }
     }
 
-    /// The whole utterance is a stop: "stop", "no no", "wait, stop", "never mind", "don't". "No" in a longer request isn't.
+    /// The whole utterance is a stop: "stop", "stop it", "oh stop", "please stop", "stop stop stop stop stop". Only the
+    /// word stop counts: on-device recognition turns noise into "No" or "Oh", and a misheard wait or cancel shouldn't kill
+    /// a task. Up to four words around it; repeating stop is never too long.
     public static func isStop(_ text: String) -> Bool {
-        var words = words(text)
-        if let i = words.firstIndex(of: "never"), words.indices.contains(i + 1), words[i + 1] == "mind" {
-            words.replaceSubrange(i...i + 1, with: ["nevermind"])
-        }
-        guard (1...5).contains(words.count), words.contains(where: stopWords.contains) else { return false }
-        return words.allSatisfy { stopWords.contains($0) || stopFillers.contains($0) }
+        let words = words(text)
+        guard words.contains("stop"), words.count(where: { $0 != "stop" }) <= 4 else { return false }
+        return words.allSatisfy { $0 == "stop" || stopFillers.contains($0) }
     }
 
     /// Just "no" ("no", "nope", "no no"), which answers a question rather than stopping when one is waiting.

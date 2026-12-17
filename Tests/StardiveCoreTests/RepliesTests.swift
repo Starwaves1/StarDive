@@ -13,6 +13,18 @@ struct RepliesTests {
         #expect(Replies.readingTime(Array(repeating: "word", count: 20).joined(separator: " ")) == 5)
     }
 
+    /// Stardive's own errors and notices are read and gone: never held like a question or a final reply.
+    @Test func noticesFadeAfterReadingTimeEvenWithAQuestionMark() {
+        var r = Replies()
+        r.notice("display 1 not found (is Screen Recording allowed for Stardive?)", pointer: pointer, at: t0)
+        let end = t0 + Replies.readingTime("display 1 not found (is Screen Recording allowed for Stardive?)")
+        #expect(r.nextExpiry == end)
+        r.sessionEnded()
+        #expect(r.current != nil)
+        r.expire(at: end)
+        #expect(r.current == nil)
+    }
+
     @Test func plainRepliesSitByThePointerWhenSaid() {
         var r = Replies()
         r.say(Bubble("Opening Safari…"), pointer: pointer, at: t0)
@@ -26,7 +38,7 @@ struct RepliesTests {
         r.say(Bubble("Opening Safari…"), pointer: pointer, at: t0)
         r.say(Bubble("Searching for flights."), pointer: pointer, at: t0 + 1)
         #expect(r.current?.bubble.text == "Searching for flights.")
-        let end = t0 + 1 + Replies.readingTime("Searching for flights.")
+        let end = t0 + 1 + Replies.lifetime
         #expect(r.nextExpiry == end)
         r.expire(at: end - 0.01)
         #expect(r.current != nil)
@@ -34,57 +46,37 @@ struct RepliesTests {
         #expect(r.current == nil)
     }
 
-    @Test func questionsStayUntilAnswered() {
+    /// Questions and final replies go after `lifetime` like everything else, or sooner when the user speaks.
+    @Test func everyReplyGoesAfterTenSecondsOrWhenHeSpeaks() {
         var r = Replies()
-        r.say(Bubble("Which account?"), pointer: pointer, at: t0)
-        #expect(r.current?.until == nil)
-        r.expire(at: t0 + 3600)
-        #expect(r.current != nil)
-        r.userAnswered()
+        r.say(Bubble("Which iPad model or generation do you mean?"), pointer: pointer, at: t0)
+        #expect(r.nextExpiry == t0 + 10)
+        r.expire(at: t0 + 10)
         #expect(r.current == nil)
 
-        r.say(Bubble("Found it. Want it? I'll wait."), pointer: pointer, at: t0)
-        #expect(r.current?.until == nil)
-        r.sessionEnded()
-        #expect(r.current == nil)
-    }
-
-    @Test func onlyWhatIsShownDecidesTheHold() {
-        var r = Replies()
-        r.say(Bubble("Opened your payment history."), pointer: pointer, at: t0)
-        #expect(r.current?.until != nil)
-        r.say(Bubble("Sent it. " + Array(repeating: "and then more words", count: 4).joined(separator: " ") + " ok?"), pointer: pointer, at: t0)
-        #expect(r.current?.bubble.text.contains("?") == true)
-        #expect(r.current?.until == nil)
-        r.say(Bubble("Is this right? " + Array(repeating: "lots more words here", count: 4).joined(separator: " ") + "."), pointer: pointer, at: t0)
-        #expect(r.current?.bubble.text == "Is this right?")
-        #expect(r.current?.until == nil)
-    }
-
-    @Test func answeringLeavesATimedReplyAlone() {
-        var r = Replies()
-        r.say(Bubble("Done."), pointer: pointer, at: t0)
+        r.finish("Saved as hi.", pointer: pointer, at: t0)
+        #expect(r.nextExpiry == t0 + 10)
         r.userAnswered()
-        #expect(r.current?.bubble.text == "Done.")
-    }
-
-    @Test func finalReplyStaysUntilHeMovesAwayOrSpeaks() {
-        var r = Replies()
-        r.say(Bubble("Opening it."), pointer: pointer, at: t0)
-        r.finish("Saved as hi.", pointer: pointer, at: t0 + 1)
-        #expect(r.current?.stay == .moved(from: pointer))
-        r.expire(at: t0 + 3600)
-        r.sessionEnded()
-        r.pointerMoved(to: CGPoint(x: pointer.x + 60, y: pointer.y + 60))
-        #expect(r.current != nil)
-        #expect(r.dismissed(byPointerAt: CGPoint(x: pointer.x + 100, y: pointer.y)))
-        r.pointerMoved(to: CGPoint(x: pointer.x + 100, y: pointer.y))
         #expect(r.current == nil)
         #expect(r.last == "Saved as hi.")
+    }
 
-        r.finish("Done.", pointer: pointer, at: t0 + 2)
-        r.userAnswered()
-        #expect(r.current == nil)
+    /// Claude's next action leaves the reply on screen `afterAction` more, never longer than it had.
+    @Test func theNextActionShortensTheReply() {
+        var r = Replies()
+        r.say(Bubble("Opening Safari, then the bookmarks bar."), pointer: pointer, at: t0)
+        r.actionStarted(at: t0 + 1)
+        #expect(r.nextExpiry == t0 + 1 + Replies.afterAction)
+        r.actionStarted(at: t0 + 2)
+        #expect(r.nextExpiry == t0 + 1 + Replies.afterAction)
+    }
+
+    /// A long reply is shown whole; its window grows to fit it.
+    @Test func longRepliesAreShownWhole() {
+        var r = Replies()
+        r.say(Bubble("  " + GlanceTests.caption + "  "), pointer: pointer, at: t0)
+        #expect(r.current?.bubble.text == GlanceTests.caption)
+        #expect(r.takeNote() == nil)
     }
 
     @Test func finalAnswerRepeatingTheBubbleKeepsItsPlace() {
@@ -92,38 +84,12 @@ struct RepliesTests {
         let placed = Bubble("Save is here", placement: .at(CGPoint(x: 40, y: 40)), tail: CGPoint(x: 10, y: 10))
         r.say(placed, pointer: pointer, at: t0)
         r.finish("Save is here", pointer: CGPoint(x: 999, y: 999), at: t0 + 1)
-        #expect(r.current == Replies.Reply(bubble: placed, stay: .moved(from: CGPoint(x: 999, y: 999)), source: "Save is here"))
-
-        r.say(Bubble("Which one", placement: .at(CGPoint(x: 40, y: 40))), pointer: pointer, at: t0)
-        r.finish("Which one", pointer: pointer, at: t0)
-        #expect(r.current?.bubble.placement == .at(CGPoint(x: 40, y: 40)))
+        #expect(r.current == Replies.Reply(bubble: placed, stay: .until(t0 + 1 + Replies.lifetime), source: "Save is here"))
 
         r.finish("Saved.", pointer: CGPoint(x: 9, y: 9), at: t0)
         #expect(r.current?.bubble == Bubble("Saved.", placement: .near(CGPoint(x: 9, y: 9))))
         r.finish("", pointer: pointer, at: t0)
         #expect(r.current?.bubble.text == "Saved.")
-    }
-
-    @Test func longReplyIsShownTrimmedAndOwesClaudeANote() {
-        var r = Replies()
-        let words = r.say(Bubble(GlanceTests.caption), pointer: pointer, at: t0)
-        #expect(words == Glance.words(GlanceTests.caption))
-        #expect(r.current?.bubble.text == "I cropped the screenshot to just the Sam, flower and RTX 5090…")
-        #expect(r.current?.until == t0 + Replies.readingTime("I cropped the screenshot to just the Sam, flower and RTX 5090…"))
-        r.finish(GlanceTests.caption, pointer: pointer, at: t0 + 1)
-        #expect(r.current?.source == GlanceTests.caption)
-        #expect(r.takeNote() == "(Stardive: your last reply was \(words!) words; keep replies ≤8 words.)")
-        #expect(r.takeNote() == nil)
-
-        #expect(r.say(Bubble("Sent the crop ✓ Delete the full one?"), pointer: pointer, at: t0) == nil)
-        #expect(r.pendingNote == nil)
-    }
-
-    @Test func trimmingAQuestionKeepsTheHold() {
-        var r = Replies()
-        r.say(Bubble(GlanceTests.captionAsking), pointer: pointer, at: t0)
-        #expect(r.current?.bubble.text == "Want me to delete the full-screen one?")
-        #expect(r.current?.until == nil)
     }
 
     @Test func onlyThisAppsReplyAndListeningWindowsAreLeftOutOfScreenshots() {

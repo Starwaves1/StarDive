@@ -69,15 +69,19 @@ struct TaskLifecycleTests {
 
 struct UtteranceTests {
     @Test func wholeShortStopsStop() {
-        for text in ["Stop.", "stop stop", "No!", "no no", "Wait", "cancel", "Never mind.", "nevermind", "don't", "Don’t!",
-                     "wait, stop", "no, stop it", "stop please", "hold on, stop"] {
+        for text in ["Stop.", "stop stop", "stop please", "Stop it!", "please stop", "stop now", "wait, stop", "no, stop it",
+                     "okay stop", "oh stop", "Oh, stop it", "stop stop stop stop stop stop", "Stop! Stop! Stop! Stop! Stop! Stop! Stop!",
+                     "no no stop stop stop stop"] {
             #expect(Utterance.isStop(text), "\(text)")
         }
     }
 
-    @Test func noInsideARequestIsNotAStop() {
-        for text in ["no, the other one", "don't save it, close it", "wait for the page to load then click buy",
-                     "stop the music", "open Safari", "", "please", "hold on"] {
+    /// Only the word stop stops. A misheard two-letter "No" (or wait, cancel, never mind) is not a stop.
+    @Test func onlyTheWordStopStops() {
+        for text in ["No", "No!", "no no", "Wait", "cancel", "Never mind.", "nevermind", "don't", "Don’t!", "Hi", "So.", "Oh",
+                     "no, the other one", "don't save it, close it", "wait for the page to load then click buy",
+                     "stop the music", "stopwatch", "open Safari", "", "please", "hold on", "oh oh",
+                     "no wait please just stop it now"] {
             #expect(!Utterance.isStop(text), "\(text)")
         }
     }
@@ -90,24 +94,12 @@ struct ConductorTests {
         var c = Conductor()
         let first = c.heard("open safari", at: t0)
         #expect(first == .startNew("open safari"))
-        let second = c.heard("No, no!", at: t0 + 1)
+        let second = c.heard("No, stop!", at: t0 + 1)
         #expect(second == .stop)
         #expect(c.lifecycle.phase == .working)
         c.stopped(pointer: .zero, at: t0 + 1)
         #expect(c.lifecycle.phase == .stopped)
         #expect(c.replies.current?.bubble.text == "Stopped.")
-    }
-
-    @Test func speechDuringATaskFollowsUpWithAnyOwedNote() {
-        var c = Conductor()
-        _ = c.heard("open safari", at: t0)
-        c.replies.say(Bubble(GlanceTests.caption), pointer: .zero, at: t0)
-        guard case .followUp(let text) = c.heard("no, the other one", at: t0 + 2) else {
-            Issue.record("expected a follow-up")
-            return
-        }
-        #expect(text.hasPrefix("(Stardive: your last reply was"))
-        #expect(text.hasSuffix("\n\nno, the other one"))
     }
 }
 
@@ -123,7 +115,6 @@ struct SessionEndTests {
 
     @Test func questionBubbleGoesWhenTheSessionEndsAnyWay() {
         var quiet = asking()
-        #expect(quiet.replies.current?.until == nil)
         let expired = quiet.expireIfQuiet(at: t0 + 61)
         #expect(expired)
         #expect(quiet.replies.current == nil)

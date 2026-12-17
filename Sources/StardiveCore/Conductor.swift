@@ -90,6 +90,9 @@ public struct Conductor: Sendable {
     public private(set) var lifecycle: TaskLifecycle {
         didSet { if lifecycle.epoch != oldValue.epoch { grants.taskEnded() } }
     }
+    /// Advances when a task starts or is ended on purpose (Stop, end call, quiet expiry), not when claude exits or never
+    /// starts: a follow-up that failed on a dead claude is still the user's words, and may start a new task.
+    public private(set) var taskNumber = 0
     public var replies = Replies()
     /// Once grants end when the task ends for good (the lifecycle's epoch moves), not when Claude merely asks the user
     /// something mid-task. This-session grants last until Stardive quits, the call ends, or 4 hours idle.
@@ -132,6 +135,7 @@ public struct Conductor: Sendable {
         noteActivity(at: now)
         switch lifecycle.route(speechAt: now) {
         case .startNew:
+            taskNumber += 1
             _ = replies.takeNote()
             briefingOwed = false
             saidThisTask = [text]
@@ -160,6 +164,7 @@ public struct Conductor: Sendable {
         briefingOwed = false
         lifecycle.replyWindow = Self.normalReplyWindow
         let hadSession = lifecycle.isActive
+        taskNumber += 1
         clearRequests()
         grants.callEnded()
         if hadSession { lifecycle.sessionExited() }
@@ -167,10 +172,10 @@ public struct Conductor: Sendable {
         return hadSession
     }
 
-    /// A follow-up that failed to send may be re-routed only if nothing ended the task meanwhile (Stop, Esc Esc,
-    /// the user's click): re-routing after a stop would start the user's words as a new task.
-    public func mayRetry(sentIn epoch: Int) -> Bool {
-        lifecycle.epoch == epoch && lifecycle.phase != .stopped
+    /// A follow-up that failed to send may be re-routed unless the task was ended on purpose (Stop, Esc Esc, the user's click,
+    /// end call, quiet expiry) or a newer task started meanwhile. claude exiting or never starting doesn't count.
+    public func mayRetry(sentIn task: Int) -> Bool {
+        taskNumber == task
     }
 
     public enum Escape: Sendable, Equatable { case stop, clearScreen }
@@ -183,6 +188,7 @@ public struct Conductor: Sendable {
     }
 
     public mutating func stopped(pointer: CGPoint, at now: Date) {
+        taskNumber += 1
         lifecycle.stop()
         clearRequests()
         replies.sessionEnded()
@@ -223,6 +229,7 @@ public struct Conductor: Sendable {
         activity(at: now)
         if toolsRunning == 0 { stepSince = now }
         toolsRunning += 1
+        replies.actionStarted(at: now)
     }
 
     public mutating func toolFinished(at now: Date) {
@@ -265,6 +272,7 @@ public struct Conductor: Sendable {
     public mutating func expireIfQuiet(at now: Date) -> Bool {
         grants.expireIdle(at: now)
         guard lifecycle.expireIfQuiet(at: now) else { return false }
+        taskNumber += 1
         clearRequests()
         replies.sessionEnded()
         return true

@@ -49,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             controller.$settings.map(\.matchWallpaper).removeDuplicates().sink { [weak self] in self?.theme.matchWallpaper = $0 },
             controller.$call.removeDuplicates().sink { [weak self] status in
                 self?.callPill.show(status)
-                self?.callItem.title = status == .off ? "Start Call" : "End Call"
+                self?.callItem.isHidden = status == .off
             },
             controller.$conductor.compactMap(\.replies.last).removeDuplicates().sink { [weak self] in self?.showLastReply($0) },
         ]
@@ -94,7 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(item("Show Stardive", #selector(menuShow)))
         menu.addItem(item("Settings…", #selector(menuSettings), key: ","))
         menu.addItem(item("Stop", #selector(menuStop)))
-        callItem = item("Start Call", #selector(menuCall))
+        // Calls start only from the call hotkey; the menu can end one.
+        callItem = item("End Call", #selector(menuEndCall))
+        callItem.isHidden = true
         menu.addItem(callItem)
         menu.addItem(.separator())
         menu.addItem(item("Show Memory", #selector(menuMemory)))
@@ -113,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func menuShow() { showPanel() }
     @objc private func menuStop() { controller.stop() }
-    @objc private func menuCall() { controller.toggleCall() }
+    @objc private func menuEndCall() { controller.endCallFromMenu() }
     @objc private func menuSettings() { settingsWindow.show() }
     @objc private func menuMemory() {
         controller.showMemory()

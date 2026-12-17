@@ -116,10 +116,7 @@ struct SettingsTests {
         r.settings = ReplySettings(size: 22, timeScale: 2, maxWords: 6)
         r.say(Bubble("Opened Safari for you now."), pointer: .zero, at: t0)
         #expect(r.current?.bubble.style.size == 22)
-        #expect(r.current?.until == t0 + 6)
-        let words = r.say(Bubble("One two three four five six seven eight."), pointer: .zero, at: t0)
-        #expect(words == 8)
-        #expect(r.current?.bubble.text == "One two three four five six…")
+        #expect(r.current?.until == t0 + 2 * Replies.lifetime)
         r.say(Bubble("Big", style: Bubble.Style(size: 40)), pointer: .zero, at: t0)
         #expect(r.current?.bubble.style.size == 40)
     }

@@ -57,6 +57,8 @@ public struct Replies: Sendable, Equatable {
         public let stay: Stay
         /// What Claude said, before `Glance.trim`.
         public let source: String
+        /// Stardive's own notice: it outlives the session that caused it.
+        public var isNotice = false
 
         public var until: Date? {
             if case .until(let date) = stay { date } else { nil }
@@ -64,6 +66,10 @@ public struct Replies: Sendable, Equatable {
     }
 
     public static let moveAway: CGFloat = 100
+    /// Every reply goes after this long, or sooner at Claude's next action or when the user speaks.
+    public static let lifetime: TimeInterval = 10
+    /// Claude's next action leaves the current reply this long, so a line said just before it can still be read.
+    public static let afterAction: TimeInterval = 1.5
 
     public static let windowTitle = "Stardive Replies"
     public static let listeningTitle = "Stardive Listening"
@@ -89,21 +95,32 @@ public struct Replies: Sendable, Equatable {
         shown.contains("?")
     }
 
-    /// Shows `bubble` trimmed to a glance, with `.pointer` pinned to where the pointer is now.
-    /// Returns the word count of a reply that was too long.
+    /// Shows all of `bubble` (its window sizes to the text), with `.pointer` pinned to where the pointer is now, for
+    /// `lifetime`.
     @discardableResult
     public mutating func say(_ bubble: Bubble, pointer: CGPoint, at now: Date) -> Int? {
         var shown = bubble
         if shown.placement == .pointer { shown.placement = .near(pointer) }
-        shown.text = Glance.trim(bubble.text, maxWords: settings.maxWords)
+        shown.text = bubble.text.trimmingCharacters(in: .whitespacesAndNewlines)
         if shown.style == Bubble.Style() { shown.style.size = settings.size }
-        let readFor = Self.readingTime(shown.text) * settings.timeScale
-        current = Reply(bubble: shown, stay: Self.holds(shown.text) ? .answered : .until(now + readFor), source: bubble.text)
+        current = Reply(bubble: shown, stay: .until(now + Self.lifetime * settings.timeScale), source: bubble.text)
         last = bubble.text
-        guard Glance.isTooLong(bubble.text, maxWords: settings.maxWords) else { return nil }
-        let words = Glance.words(bubble.text)
-        pendingNote = Glance.note(words: words)
-        return words
+        return nil
+    }
+
+    /// Claude acts again: the reply on screen goes shortly.
+    public mutating func actionStarted(at now: Date) {
+        guard let current, let until = current.until, until > now + Self.afterAction else { return }
+        self.current = Reply(bubble: current.bubble, stay: .until(now + Self.afterAction), source: current.source)
+    }
+
+    /// Stardive's own error or notice by the pointer: shown for its reading time, then gone. Never held, even when it
+    /// ends in a question mark.
+    public mutating func notice(_ text: String, pointer: CGPoint, at now: Date) {
+        say(Bubble(text), pointer: pointer, at: now)
+        guard let shown = current else { return }
+        current = Reply(bubble: shown.bubble, stay: .until(now + Self.readingTime(shown.bubble.text) * settings.timeScale), source: text,
+                        isNotice: true)
     }
 
     /// The task's final answer stays until the user answers, speaks or moves away. When it repeats what is on screen,
@@ -114,8 +131,7 @@ public struct Replies: Sendable, Equatable {
         var words: Int?
         if current?.source != result { words = say(Bubble(result), pointer: pointer, at: now) }
         guard let current else { return words }
-        let stay: Stay = Self.holds(current.bubble.text) ? .answered : .moved(from: pointer)
-        self.current = Reply(bubble: current.bubble, stay: stay, source: current.source)
+        self.current = Reply(bubble: current.bubble, stay: .until(now + Self.lifetime * settings.timeScale), source: current.source)
         return words
     }
 
@@ -136,12 +152,12 @@ public struct Replies: Sendable, Equatable {
 
     /// The user spoke, which answers a question and dismisses a final reply.
     public mutating func userAnswered() {
-        if current != nil, current?.until == nil { current = nil }
+        current = nil
     }
 
     /// The session that asked is gone, so nothing can answer its question.
     public mutating func sessionEnded() {
-        if current?.stay == .answered { current = nil }
+        if let current, !current.isNotice, Self.holds(current.bubble.text) { self.current = nil }
     }
 
     public mutating func expire(at now: Date) {

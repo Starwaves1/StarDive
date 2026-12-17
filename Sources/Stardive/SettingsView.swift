@@ -43,7 +43,7 @@ struct SettingsForm: View {
             }
             Section("Voice") {
                 Picker("Listen with", selection: $settings.voiceEngine) {
-                    Text("Auto (Wispr unless in a call)").tag(VoiceEngine.auto)
+                    Text("Auto (Wispr Flow when it's running)").tag(VoiceEngine.auto)
                     Text("Wispr Flow").tag(VoiceEngine.wispr)
                     Text("Apple on-device").tag(VoiceEngine.apple)
                 }
@@ -63,7 +63,6 @@ struct SettingsForm: View {
             Section("Replies") {
                 Stepper("Text size \(Int(settings.bubbleSize)) pt", value: $settings.bubbleSize, in: 10...40, step: 1)
                 Stepper("Stay on screen \(settings.bubbleTime, specifier: "%.2g")×", value: $settings.bubbleTime, in: 0.5...4, step: 0.25)
-                Stepper("At most \(settings.maxWords) words", value: $settings.maxWords, in: 4...40, step: 1)
             }
             Section("Scripts and memory") {
                 Toggle("Let Stardive run scripts (sandboxed, no network)", isOn: $settings.scripts)

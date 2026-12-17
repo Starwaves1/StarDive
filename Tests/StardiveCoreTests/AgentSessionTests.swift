@@ -16,12 +16,12 @@ struct AgentSessionTests {
         var exit: AgentSession.State? { lock.withLock { _exit } }
     }
 
-    func session(_ script: String, _ rec: Recorder) throws -> AgentSession {
+    func session(_ script: String, _ rec: Recorder, sendTimeout: Duration = AgentSession.sendTimeout) throws -> AgentSession {
         let dir = FileManager.default.temporaryDirectory.appending(path: "stardive-tests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return AgentSession(
             command: .init(executable: "/bin/sh", arguments: ["-c", script], environment: ["PATH": "/usr/bin:/bin"], workingDirectory: dir.path),
-            onEvent: rec.add, onExit: rec.exited
+            onEvent: rec.add, onExit: rec.exited, sendTimeout: sendTimeout
         )
     }
 
@@ -85,6 +85,50 @@ struct AgentSessionTests {
         #expect(rec.events.count == countAtStop)
         s.stop()
         #expect(s.state == .stopped)
+    }
+
+    /// claude takes a second or more to start reading stdin, and the first message carries a screen frame far larger
+    /// than a pipe holds (64 KB). It waits for room instead of failing as "not running".
+    @Test func aMessageLargerThanThePipeWaitsForClaudeToRead() async throws {
+        let rec = Recorder()
+        let s = try session(#"""
+        sleep 1
+        line=$(head -n 1 | wc -c | tr -d ' ')
+        echo "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"got $line\"}]}}"
+        """#, rec)
+        try s.start()
+        let frame = Data(repeating: 0xAB, count: 200_000)
+        try s.send("look at this", jpeg: frame)
+        #expect(await eventually { rec.exit != nil })
+        guard case .text(let got)? = rec.events.first else { Issue.record("no reply: \(rec.events)"); return }
+        #expect(Int(got.dropFirst(4))! > 200_000)
+    }
+
+    /// While a send waits for room in the pipe, Stop still kills claude at once and the send gives up.
+    @Test func stopWinsOverASendWaitingOnAFullPipe() async throws {
+        let rec = Recorder()
+        let s = try session("sleep 300", rec)
+        try s.start()
+        let sending = Task.detached { () -> Bool in
+            do { try s.send("big", jpeg: Data(repeating: 1, count: 500_000)); return true } catch { return false }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        let start = ContinuousClock.now
+        s.stop()
+        #expect(ContinuousClock.now - start < .milliseconds(200))
+        #expect(await sending.value == false)
+        #expect(await eventually { rec.exit == .stopped })
+    }
+
+    /// claude never reads: the send gives up after its timeout. Part of the message may already be in the pipe, so
+    /// anything sent later would be glued to half a line; the session refuses it.
+    @Test func aSendThatTimesOutPartwayLeavesTheSessionUnusable() async throws {
+        let rec = Recorder()
+        let s = try session("sleep 300", rec, sendTimeout: .milliseconds(300))
+        try s.start()
+        defer { s.stop() }
+        #expect(throws: AgentSession.SessionError.timedOut) { try s.send("big", jpeg: Data(repeating: 1, count: 500_000)) }
+        #expect(throws: AgentSession.SessionError.brokenStream) { try s.send("follow-up") }
     }
 
     @Test func spawnFailureThrows() throws {

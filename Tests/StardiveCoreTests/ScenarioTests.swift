@@ -25,7 +25,6 @@ struct ScenarioTests {
         var c = Conductor(lifecycle: TaskLifecycle(replyWindow: 180))
         _ = c.heard("tidy up the chat", at: t0)
         _ = c.finished("Delete the full one?", pointer: p, at: t0 + 5)
-        #expect(c.replies.current?.stay == .answered)
         let closed = c.expireIfQuiet(at: t0 + 245)
         #expect(closed)
         #expect(c.replies.current == nil)
@@ -67,13 +66,13 @@ struct ScenarioTests {
         #expect(r10 == .stop)
     }
 
-    @Test func aFinishedTaskLeavesItsAnswerUntilHeLooksAway() {
+    @Test func aFinishedTaskLeavesItsAnswerForTenSeconds() {
         var c = Conductor()
         _ = c.heard("what's the weather", at: t0)
         _ = c.finished("Sunny, 21°.", pointer: p, at: t0 + 4)
-        c.replies.expire(at: t0 + 600)
+        c.replies.expire(at: t0 + 13.9)
         #expect(c.replies.current?.bubble.text == "Sunny, 21°.")
-        c.replies.pointerMoved(to: CGPoint(x: p.x, y: p.y + 120))
+        c.replies.expire(at: t0 + 14)
         #expect(c.replies.current == nil)
     }
 }
@@ -87,16 +86,69 @@ struct StopRaceTests {
         _ = c.heard("fill in the form", at: t0)
         let followUp = c.heard("use the work address", at: t0 + 1)
         #expect(followUp == .followUp("use the work address"))
-        let epoch = c.lifecycle.epoch
+        let task = c.taskNumber
         c.stopped(pointer: .zero, at: t0 + 1.1)
-        #expect(!c.mayRetry(sentIn: epoch))
+        #expect(!c.mayRetry(sentIn: task))
     }
 
     @Test func aFollowUpFailingOnADeadSessionIsRetried() {
         var c = Conductor()
         _ = c.heard("fill in the form", at: t0)
         _ = c.heard("use the work address", at: t0 + 1)
-        #expect(c.mayRetry(sentIn: c.lifecycle.epoch))
+        #expect(c.mayRetry(sentIn: c.taskNumber))
+    }
+
+    /// claude exits and exited() runs before the follow-up's send fails: the user's words start a new task.
+    @Test func aFollowUpFailingAfterClaudeExitedIsRetriedAsANewTask() {
+        var c = Conductor()
+        _ = c.heard("fill in the form", at: t0)
+        _ = c.heard("use the work address", at: t0 + 1)
+        let task = c.taskNumber
+        c.sessionExited()
+        #expect(c.mayRetry(sentIn: task))
+        c.sessionExited()
+        #expect(c.heard("use the work address", at: t0 + 2) == .startNew("use the work address"))
+    }
+
+    /// The user speaks while the first message waits to be read; it times out and the task couldn't start.
+    @Test func aFollowUpQueuedBehindAFirstSendThatTimedOutIsRetried() {
+        var c = Conductor()
+        _ = c.heard("fill in the form", at: t0)
+        _ = c.heard("use the work address", at: t0 + 1)
+        let task = c.taskNumber
+        c.couldNotStart()
+        #expect(c.mayRetry(sentIn: task))
+    }
+
+    @Test func aFollowUpFailingAfterANewerTaskStartedIsDropped() {
+        var c = Conductor()
+        _ = c.heard("fill in the form", at: t0)
+        _ = c.heard("use the work address", at: t0 + 1)
+        let task = c.taskNumber
+        c.sessionExited()
+        _ = c.heard("open the calendar", at: t0 + 2)
+        #expect(!c.mayRetry(sentIn: task))
+    }
+
+    @Test func aFollowUpFailingAfterTheCallEndedIsDropped() {
+        var c = Conductor()
+        c.startCall()
+        _ = c.heard("fill in the form", at: t0)
+        _ = c.heard("use the work address", at: t0 + 1)
+        let task = c.taskNumber
+        let hadSession = c.endCall()
+        #expect(hadSession)
+        #expect(!c.mayRetry(sentIn: task))
+    }
+
+    @Test func aFollowUpFailingAfterTheTaskWentQuietIsDropped() {
+        var c = Conductor()
+        _ = c.heard("fill in the form", at: t0)
+        _ = c.finished("Done.", pointer: .zero, at: t0 + 1)
+        let task = c.taskNumber
+        let expired = c.expireIfQuiet(at: t0 + 1 + c.lifecycle.replyWindow + 1)
+        #expect(expired)
+        #expect(!c.mayRetry(sentIn: task))
     }
 }
 
@@ -116,19 +168,20 @@ struct AnsweringNoTests {
         #expect(no == .followUp("No."))
     }
 
-    @Test func stopCancelAndNeverMindStillStop() {
-        for phrase in ["stop", "cancel", "never mind"] {
+    @Test func stopStillStopsWhileAsking() {
+        for phrase in ["stop", "stop it", "no, stop"] {
             var c = asking()
             let said = c.heard(phrase, at: t0 + 2)
             #expect(said == .stop, "\(phrase)")
         }
     }
 
-    @Test func noWithNoQuestionStillStops() {
+    /// A bare "No" (often noise misheard by on-device recognition) goes to Claude as a follow-up; it never stops the task.
+    @Test func noWithNoQuestionIsNotAStop() {
         var c = Conductor()
         _ = c.heard("fill in the form", at: t0)
-        let no = c.heard("no no", at: t0 + 1)
-        #expect(no == .stop)
+        let no = c.heard("No", at: t0 + 1)
+        #expect(no == .followUp("No"))
     }
 }
 

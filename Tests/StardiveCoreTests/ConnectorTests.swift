@@ -312,7 +312,7 @@ struct SpokenStopWhileAskingTests {
         var c = Conductor()
         c.ask(for: Connector(name: "Notion"), reason: "x", at: Date(timeIntervalSince1970: 0))
         #expect(c.skipsApproval("stop"))
-        #expect(c.skipsApproval("cancel that"))
+        #expect(c.skipsApproval("stop it please"))
         #expect(c.skipsApproval("no stop"))
         #expect(!c.skipsApproval("no"))
         #expect(!c.skipsApproval("nope"))

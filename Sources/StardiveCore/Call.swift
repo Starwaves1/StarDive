@@ -117,6 +117,30 @@ extension Utterance {
     }
 }
 
+/// Other apps' calls, as they bear on Stardive's call. A call already going when the user started Stardive's is the user's choice
+/// (the user started ours anyway), so that app doesn't pause ours. The excuse is per app (`AudioUser.callKey`: bundle id, else
+/// pid) and outlasts a brief mute,
+/// device change or push-to-talk: it ends once the app has been off the mic for `releaseAfter`, and its next call pauses.
+public struct OtherCallWatch: Sendable, Equatable {
+    public static let releaseAfter: TimeInterval = 10
+    /// Excused call keys → when each was last on the mic.
+    private var excused: [String: Date]
+
+    public init(presentAtStart: [String], at now: Date) {
+        excused = Dictionary(presentAtStart.map { ($0, now) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Checked every second with the call keys of the apps on the mic now: true when one of them should pause
+    /// Stardive's call.
+    public mutating func pauses(_ present: [String], at now: Date) -> Bool {
+        for id in present where excused[id] != nil { excused[id] = now }
+        excused = excused.filter { now.timeIntervalSince($0.value) < Self.releaseAfter }
+        return present.contains { excused[$0] == nil }
+    }
+
+    public func isExcused(_ bundleID: String) -> Bool { excused[bundleID] != nil }
+}
+
 /// The call as the pill shows it.
 public enum CallStatus: Sendable, Equatable {
     case off
