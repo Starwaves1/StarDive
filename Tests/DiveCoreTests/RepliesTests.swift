@@ -1,0 +1,250 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import DiveCore
+
+struct RepliesTests {
+    let t0 = Date(timeIntervalSince1970: 1_000_000)
+    let pointer = CGPoint(x: 300, y: 200)
+
+    @Test func readingTimeIsAQuarterSecondPerWordWithAThreeSecondFloor() {
+        #expect(Replies.readingTime("") == 3)
+        #expect(Replies.readingTime("Opening Safari now") == 3)
+        #expect(Replies.readingTime(Array(repeating: "word", count: 20).joined(separator: " ")) == 5)
+    }
+
+    @Test func plainRepliesSitByThePointerWhenSaid() {
+        var r = Replies()
+        r.say(Bubble("Opening Safari…"), pointer: pointer, at: t0)
+        #expect(r.current?.bubble.placement == .near(pointer))
+        r.say(Bubble("Placed", placement: .at(CGPoint(x: 5, y: 5))), pointer: pointer, at: t0)
+        #expect(r.current?.bubble.placement == .at(CGPoint(x: 5, y: 5)))
+    }
+
+    @Test func newerReplyReplacesOlderAndExpires() {
+        var r = Replies()
+        r.say(Bubble("Opening Safari…"), pointer: pointer, at: t0)
+        r.say(Bubble("Searching for flights."), pointer: pointer, at: t0 + 1)
+        #expect(r.current?.bubble.text == "Searching for flights.")
+        let end = t0 + 1 + Replies.readingTime("Searching for flights.")
+        #expect(r.nextExpiry == end)
+        r.expire(at: end - 0.01)
+        #expect(r.current != nil)
+        r.expire(at: end)
+        #expect(r.current == nil)
+    }
+
+    @Test func questionsStayUntilAnswered() {
+        var r = Replies()
+        r.say(Bubble("Which account?"), pointer: pointer, at: t0)
+        #expect(r.current?.until == nil)
+        r.expire(at: t0 + 3600)
+        #expect(r.current != nil)
+        r.userAnswered()
+        #expect(r.current == nil)
+
+        r.say(Bubble("Found it. Want it? I'll wait."), pointer: pointer, at: t0)
+        #expect(r.current?.until == nil)
+        r.sessionEnded()
+        #expect(r.current == nil)
+    }
+
+    @Test func onlyWhatIsShownDecidesTheHold() {
+        var r = Replies()
+        r.say(Bubble("Opened your payment history."), pointer: pointer, at: t0)
+        #expect(r.current?.until != nil)
+        r.say(Bubble("Sent it. " + Array(repeating: "and then more words", count: 4).joined(separator: " ") + " ok?"), pointer: pointer, at: t0)
+        #expect(r.current?.bubble.text.contains("?") == true)
+        #expect(r.current?.until == nil)
+        r.say(Bubble("Is this right? " + Array(repeating: "lots more words here", count: 4).joined(separator: " ") + "."), pointer: pointer, at: t0)
+        #expect(r.current?.bubble.text == "Is this right?")
+        #expect(r.current?.until == nil)
+    }
+
+    @Test func answeringLeavesATimedReplyAlone() {
+        var r = Replies()
+        r.say(Bubble("Done."), pointer: pointer, at: t0)
+        r.userAnswered()
+        #expect(r.current?.bubble.text == "Done.")
+    }
+
+    @Test func finalReplyStaysUntilHeMovesAwayOrSpeaks() {
+        var r = Replies()
+        r.say(Bubble("Opening it."), pointer: pointer, at: t0)
+        r.finish("Saved as hi.", pointer: pointer, at: t0 + 1)
+        #expect(r.current?.stay == .moved(from: pointer))
+        r.expire(at: t0 + 3600)
+        r.sessionEnded()
+        r.pointerMoved(to: CGPoint(x: pointer.x + 60, y: pointer.y + 60))
+        #expect(r.current != nil)
+        #expect(r.dismissed(byPointerAt: CGPoint(x: pointer.x + 100, y: pointer.y)))
+        r.pointerMoved(to: CGPoint(x: pointer.x + 100, y: pointer.y))
+        #expect(r.current == nil)
+        #expect(r.last == "Saved as hi.")
+
+        r.finish("Done.", pointer: pointer, at: t0 + 2)
+        r.userAnswered()
+        #expect(r.current == nil)
+    }
+
+    @Test func finalAnswerRepeatingTheBubbleKeepsItsPlace() {
+        var r = Replies()
+        let placed = Bubble("Save is here", placement: .at(CGPoint(x: 40, y: 40)), tail: CGPoint(x: 10, y: 10))
+        r.say(placed, pointer: pointer, at: t0)
+        r.finish("Save is here", pointer: CGPoint(x: 999, y: 999), at: t0 + 1)
+        #expect(r.current == Replies.Reply(bubble: placed, stay: .moved(from: CGPoint(x: 999, y: 999)), source: "Save is here"))
+
+        r.say(Bubble("Which one", placement: .at(CGPoint(x: 40, y: 40))), pointer: pointer, at: t0)
+        r.finish("Which one", pointer: pointer, at: t0)
+        #expect(r.current?.bubble.placement == .at(CGPoint(x: 40, y: 40)))
+
+        r.finish("Saved.", pointer: CGPoint(x: 9, y: 9), at: t0)
+        #expect(r.current?.bubble == Bubble("Saved.", placement: .near(CGPoint(x: 9, y: 9))))
+        r.finish("", pointer: pointer, at: t0)
+        #expect(r.current?.bubble.text == "Saved.")
+    }
+
+    @Test func longReplyIsShownTrimmedAndOwesClaudeANote() {
+        var r = Replies()
+        let words = r.say(Bubble(GlanceTests.caption), pointer: pointer, at: t0)
+        #expect(words == Glance.words(GlanceTests.caption))
+        #expect(r.current?.bubble.text == "I cropped the screenshot to just the chart, legend and axis labels…")
+        #expect(r.current?.until == t0 + Replies.readingTime("I cropped the screenshot to just the chart, legend and axis labels…"))
+        r.finish(GlanceTests.caption, pointer: pointer, at: t0 + 1)
+        #expect(r.current?.source == GlanceTests.caption)
+        #expect(r.takeNote() == "(Dive: your last reply was \(words!) words; keep replies ≤8 words.)")
+        #expect(r.takeNote() == nil)
+
+        #expect(r.say(Bubble("Sent the crop ✓ Delete the full one?"), pointer: pointer, at: t0) == nil)
+        #expect(r.pendingNote == nil)
+    }
+
+    @Test func trimmingAQuestionKeepsTheHold() {
+        var r = Replies()
+        r.say(Bubble(GlanceTests.captionAsking), pointer: pointer, at: t0)
+        #expect(r.current?.bubble.text == "Want me to delete the full-screen one?")
+        #expect(r.current?.until == nil)
+    }
+
+    @Test func onlyThisAppsReplyAndListeningWindowsAreLeftOutOfScreenshots() {
+        #expect(Replies.isHiddenFromClaude(title: "Dive Replies", ownerPID: 42, divePID: 42))
+        #expect(Replies.isHiddenFromClaude(title: "Dive Listening", ownerPID: 42, divePID: 42))
+        #expect(!Replies.isHiddenFromClaude(title: "Dive Drawings", ownerPID: 42, divePID: 42))
+        #expect(!Replies.isHiddenFromClaude(title: "Dive Replies", ownerPID: 7, divePID: 42))
+        #expect(!Replies.isHiddenFromClaude(title: "Dive Replies", ownerPID: nil, divePID: nil))
+    }
+}
+
+struct BubbleLayoutTests {
+    let main = CGRect(x: 0, y: 0, width: 1440, height: 900)
+    let right = CGRect(x: 1440, y: -180, width: 1920, height: 1080)
+    let size = CGSize(width: 200, height: 40)
+
+    func near(_ p: CGPoint, _ screens: [CGRect]? = nil) -> CGRect {
+        BubbleLayout.frame(size, placement: .near(p), pointer: .zero, screens: screens ?? [main, right])
+    }
+
+    @Test func sitsBelowRightOfThePointerClearOfTheCursor() {
+        let p = CGPoint(x: 500, y: 300)
+        #expect(near(p) == CGRect(x: 516, y: 322, width: 200, height: 40))
+        #expect(BubbleLayout.frame(size, placement: .pointer, pointer: p, screens: [main]) == near(p))
+    }
+
+    @Test func flipsLeftAndUpAtTheEdges() {
+        #expect(near(CGPoint(x: 1400, y: 300)) .origin == CGPoint(x: 1190, y: 322))
+        #expect(near(CGPoint(x: 500, y: 880)).origin == CGPoint(x: 516, y: 830))
+        #expect(near(CGPoint(x: 1435, y: 895)).origin == CGPoint(x: 1225, y: 845))
+    }
+
+    @Test func staysOnThePointersDisplay() {
+        let atMainsEdge = near(CGPoint(x: 1430, y: 100))
+        #expect(main.contains(atMainsEdge))
+        let onRight = near(CGPoint(x: 1450, y: -170))
+        #expect(onRight.origin == CGPoint(x: 1466, y: -148))
+        #expect(right.contains(onRight))
+        let rightsCorner = near(CGPoint(x: 3350, y: 890))
+        #expect(rightsCorner.origin == CGPoint(x: 3140, y: 840))
+        #expect(right.contains(rightsCorner))
+    }
+
+    @Test func neverCoversItsAnchorAnywhereOnScreen() {
+        for screen in [main, right] {
+            for fx in stride(from: 0.0, through: 1, by: 0.05) {
+                for fy in stride(from: 0.0, through: 1, by: 0.05) {
+                    let p = CGPoint(x: screen.minX + fx * (screen.width - 1), y: screen.minY + fy * (screen.height - 1))
+                    let box = near(p)
+                    #expect(!box.insetBy(dx: -4, dy: -4).contains(p))
+                    #expect(screen.contains(box))
+                }
+            }
+        }
+    }
+
+    @Test func placedCornerIsKeptOnScreen() {
+        let at = { BubbleLayout.frame(size, placement: .at($0), pointer: .zero, screens: [main, right]) }
+        #expect(at(CGPoint(x: 100, y: 100)).origin == CGPoint(x: 100, y: 100))
+        #expect(at(CGPoint(x: 1400, y: 890)).origin == CGPoint(x: 1232, y: 852))
+        #expect(at(CGPoint(x: -50, y: -50)).origin == CGPoint(x: 8, y: 8))
+    }
+
+    @Test func offScreenAnchorUsesTheNearestDisplay() {
+        #expect(main.contains(near(CGPoint(x: 100, y: 2000))))
+        #expect(right.contains(near(CGPoint(x: 5000, y: 0))))
+    }
+
+    @Test func rendererLayoutWrapsLongTextAndCoversTheTail() {
+        let long = Bubble(Array(repeating: "word", count: 60).joined(separator: " "))
+        let (box, _) = OverlayRenderer.layout(long, pointer: CGPoint(x: 100, y: 100), screens: [main])
+        let widest: CGFloat = 300 + 2 * 8.25 + 1
+        #expect(box.width <= widest)
+        #expect(box.height > 60)
+        let tailed = Bubble("Here", placement: .at(CGPoint(x: 600, y: 600)), tail: CGPoint(x: 100, y: 100))
+        let (tbox, bounds) = OverlayRenderer.layout(tailed, pointer: .zero, screens: [main])
+        #expect(bounds.contains(CGPoint(x: 100, y: 100)))
+        #expect(bounds.contains(tbox))
+    }
+}
+
+struct GlanceTests {
+    static let caption = """
+    I cropped the screenshot to just the chart, legend and axis labels and sent it to the "Road Trip!" chat. \
+    It still says "Processing…" while it uploads. The earlier full-screen version is still in the chat above it. Want me to de…
+    """
+    static let captionAsking = caption.replacingOccurrences(of: "Want me to de…", with: "Want me to delete the full-screen one?")
+
+    @Test func shortRepliesPassThrough() {
+        #expect(Glance.trim("  Sent the crop ✓ Delete the full one?  ") == "Sent the crop ✓ Delete the full one?")
+        let twelve = Array(repeating: "ok", count: 12).joined(separator: " ")
+        #expect(!Glance.isTooLong(twelve))
+        #expect(Glance.trim(twelve) == twelve)
+        #expect(!Glance.isTooLong(String(repeating: "a", count: 80)))
+    }
+
+    @Test func capIsTwelveWordsOrEightyCharacters() {
+        #expect(Glance.isTooLong(Array(repeating: "ok", count: 13).joined(separator: " ")))
+        #expect(Glance.isTooLong(String(repeating: "a", count: 81)))
+        #expect(Glance.isTooLong(Self.caption))
+    }
+
+    @Test func aLongExampleBecomesItsFirstSentenceCutToTheCap() {
+        let shown = Glance.trim(Self.caption)
+        #expect(shown == "I cropped the screenshot to just the chart, legend and axis labels…")
+        #expect(Glance.words(shown) <= Glance.maxWords)
+        #expect(shown.count <= Glance.maxCharacters)
+    }
+
+    @Test func aQuestionWinsOverTheFirstSentence() {
+        #expect(Glance.trim(Self.captionAsking) == "Want me to delete the full-screen one?")
+    }
+
+    @Test func firstSentenceThatFitsIsShownWhole() {
+        #expect(Glance.trim("Saved it. Then I opened the folder, renamed both files, and moved them to the archive like you asked.")
+                == "Saved it.")
+    }
+
+    @Test func cutDropsTrailingPunctuationAndHandlesOneHugeWord() {
+        #expect(Glance.trim("a b c d e f g h i j k l, m n") == "a b c d e f g h i j k l…")
+        let url = "https://example.com/" + String(repeating: "x", count: 100)
+        #expect(Glance.trim(url) == String(url.prefix(79)) + "…")
+    }
+}

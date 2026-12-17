@@ -1,0 +1,229 @@
+import CoreGraphics
+import Foundation
+
+/// A reply on screen, in global screen points (top-left origin).
+public struct Bubble: Codable, Sendable, Equatable {
+    public enum Placement: Codable, Sendable, Equatable {
+        /// Beside the mouse pointer when it is shown.
+        case pointer
+        /// Beside this point, offset so it never covers it.
+        case near(CGPoint)
+        /// Top-left corner here.
+        case at(CGPoint)
+    }
+
+    public struct Style: Codable, Sendable, Equatable {
+        public var size: Double
+        public var color: RGBA
+        public var background: RGBA?
+
+        public init(size: Double = 15, color: RGBA = .white, background: RGBA? = .bubble) {
+            self.size = size
+            self.color = color
+            self.background = background
+        }
+    }
+
+    public var text: String
+    public var placement: Placement
+    public var tail: CGPoint?
+    public var style: Style
+
+    public init(_ text: String, placement: Placement = .pointer, tail: CGPoint? = nil, style: Style = Style()) {
+        self.text = text
+        self.placement = placement
+        self.tail = tail
+        self.style = style
+    }
+}
+
+/// Dive's newest reply. A newer one replaces it.
+public struct Replies: Sendable, Equatable {
+    public enum Stay: Sendable, Equatable {
+        case until(Date)
+        /// A question: until the user answers, Esc Esc, or its session ends.
+        case answered
+        /// A task's final reply: until the user speaks or moves the pointer `moveAway` from here.
+        case moved(from: CGPoint)
+    }
+
+    public struct Reply: Sendable, Equatable {
+        public let bubble: Bubble
+        public let stay: Stay
+        /// What Claude said, before `Glance.trim`.
+        public let source: String
+
+        public var until: Date? {
+            if case .until(let date) = stay { date } else { nil }
+        }
+    }
+
+    public static let moveAway: CGFloat = 100
+
+    public static let windowTitle = "Dive Replies"
+    public static let listeningTitle = "Dive Listening"
+
+    public private(set) var current: Reply?
+    /// Owed to Claude with the next message: its last reply ran long.
+    public private(set) var pendingNote: String?
+    /// The full text of the newest reply, for the menu.
+    public private(set) var last: String?
+
+    public init() {}
+
+    public var nextExpiry: Date? { current?.until }
+
+    public static func readingTime(_ text: String) -> TimeInterval {
+        let words = text.split(whereSeparator: \.isWhitespace).count
+        return max(3, 0.25 * Double(words))
+    }
+
+    /// What the user sees asks them something, so it waits for their answer.
+    public static func holds(_ shown: String) -> Bool {
+        shown.contains("?")
+    }
+
+    /// Shows `bubble` trimmed to a glance, with `.pointer` pinned to where the pointer is now.
+    /// Returns the word count of a reply that was too long.
+    @discardableResult
+    public mutating func say(_ bubble: Bubble, pointer: CGPoint, at now: Date) -> Int? {
+        var shown = bubble
+        if shown.placement == .pointer { shown.placement = .near(pointer) }
+        shown.text = Glance.trim(bubble.text)
+        current = Reply(bubble: shown, stay: Self.holds(shown.text) ? .answered : .until(now + Self.readingTime(shown.text)), source: bubble.text)
+        last = bubble.text
+        guard Glance.isTooLong(bubble.text) else { return nil }
+        let words = Glance.words(bubble.text)
+        pendingNote = Glance.note(words: words)
+        return words
+    }
+
+    /// The task's final answer stays until the user answers, speaks or moves away. When it repeats what is on screen,
+    /// the bubble keeps its place.
+    @discardableResult
+    public mutating func finish(_ result: String, pointer: CGPoint, at now: Date) -> Int? {
+        guard !result.isEmpty else { return nil }
+        var words: Int?
+        if current?.source != result { words = say(Bubble(result), pointer: pointer, at: now) }
+        guard let current else { return words }
+        let stay: Stay = Self.holds(current.bubble.text) ? .answered : .moved(from: pointer)
+        self.current = Reply(bubble: current.bubble, stay: stay, source: current.source)
+        return words
+    }
+
+    /// The pointer moved; a final reply goes once it is `moveAway` from where it was shown.
+    public func dismissed(byPointerAt p: CGPoint) -> Bool {
+        guard case .moved(let from)? = current?.stay else { return false }
+        return hypot(p.x - from.x, p.y - from.y) >= Self.moveAway
+    }
+
+    public mutating func pointerMoved(to p: CGPoint) {
+        if dismissed(byPointerAt: p) { current = nil }
+    }
+
+    public mutating func takeNote() -> String? {
+        defer { pendingNote = nil }
+        return pendingNote
+    }
+
+    /// The user spoke, which answers a question and dismisses a final reply.
+    public mutating func userAnswered() {
+        if current != nil, current?.until == nil { current = nil }
+    }
+
+    /// The session that asked is gone, so nothing can answer its question.
+    public mutating func sessionEnded() {
+        if current?.stay == .answered { current = nil }
+    }
+
+    public mutating func expire(at now: Date) {
+        if let until = current?.until, until <= now { current = nil }
+    }
+
+    public mutating func clear() {
+        current = nil
+    }
+
+    /// Screenshots for Claude leave out the reply and listening windows that this Dive app owns.
+    public static func isHiddenFromClaude(title: String?, ownerPID: Int32?, divePID: Int32?) -> Bool {
+        [windowTitle, listeningTitle].contains(title) && ownerPID != nil && ownerPID == divePID
+    }
+}
+
+/// A reply is a glance, not a report.
+public enum Glance {
+    public static let maxWords = 12
+    public static let maxCharacters = 80
+
+    public static func words(_ text: String) -> Int {
+        text.split(whereSeparator: \.isWhitespace).count
+    }
+
+    public static func isTooLong(_ text: String) -> Bool {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words(text) > maxWords || text.count > maxCharacters
+    }
+
+    /// A long reply becomes its last question, or else its first sentence, cut to the cap.
+    public static func trim(_ text: String) -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isTooLong(text) else { return text }
+        let sentences = text.replacing(/([.!?])\s+/) { "\($0.output.1)\u{1E}" }.split(separator: "\u{1E}").map(String.init)
+        let pick = sentences.last { $0.hasSuffix("?") } ?? sentences.first ?? text
+        guard isTooLong(pick) else { return pick }
+        var kept: [Substring] = []
+        for word in pick.split(whereSeparator: \.isWhitespace) {
+            guard kept.count < maxWords, (kept + [word]).joined(separator: " ").count < maxCharacters else { break }
+            kept.append(word)
+        }
+        var short = kept.isEmpty ? String(pick.prefix(maxCharacters - 1)) : kept.joined(separator: " ")
+        while let last = short.last, ",;:-–—".contains(last) { short.removeLast() }
+        return short + (pick.hasSuffix("?") ? "…?" : "…")
+    }
+
+    public static func note(words: Int) -> String {
+        "(Dive: your last reply was \(words) words; keep replies ≤8 words.)"
+    }
+}
+
+/// Where a bubble of a given size goes: beside its anchor without covering it, flipped to stay on that anchor's display.
+public enum BubbleLayout {
+    /// Below-right of the anchor clears the arrow cursor's body, whose hotspot is its top-left tip.
+    public static let offset = CGSize(width: 16, height: 22)
+    public static let flippedGap: CGFloat = 10
+    public static let margin: CGFloat = 8
+
+    public static func frame(_ size: CGSize, placement: Bubble.Placement, pointer: CGPoint, screens: [CGRect]) -> CGRect {
+        switch placement {
+        case .at(let corner):
+            return keepOn(screen(for: corner, screens), CGRect(origin: corner, size: size))
+        case .near(let anchor):
+            return beside(anchor, size, screen(for: anchor, screens))
+        case .pointer:
+            return beside(pointer, size, screen(for: pointer, screens))
+        }
+    }
+
+    static func beside(_ p: CGPoint, _ size: CGSize, _ screen: CGRect) -> CGRect {
+        var box = CGRect(origin: CGPoint(x: p.x + offset.width, y: p.y + offset.height), size: size)
+        if box.maxX > screen.maxX - margin { box.origin.x = p.x - flippedGap - size.width }
+        if box.maxY > screen.maxY - margin { box.origin.y = p.y - flippedGap - size.height }
+        return keepOn(screen, box)
+    }
+
+    static func keepOn(_ screen: CGRect, _ box: CGRect) -> CGRect {
+        var box = box
+        box.origin.x = max(screen.minX + margin, min(box.minX, screen.maxX - margin - box.width))
+        box.origin.y = max(screen.minY + margin, min(box.minY, screen.maxY - margin - box.height))
+        return box
+    }
+
+    /// The display holding `p`, or the nearest one.
+    static func screen(for p: CGPoint, _ screens: [CGRect]) -> CGRect {
+        if let hit = screens.first(where: { $0.contains(p) }) { return hit }
+        func distance(_ r: CGRect) -> CGFloat {
+            hypot(max(r.minX - p.x, 0, p.x - r.maxX), max(r.minY - p.y, 0, p.y - r.maxY))
+        }
+        return screens.min { distance($0) < distance($1) } ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+    }
+}

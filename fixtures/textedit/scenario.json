@@ -1,0 +1,12 @@
+{
+  "width": 1440,
+  "height": 900,
+  "frames": [
+    {"image": "frame0.png", "advance_on": "open_app TextEdit"},
+    {"image": "frame1.png", "advance_on": "type"},
+    {"image": "frame2.png", "advance_on": "key cmd+s"},
+    {"image": "frame3.png", "advance_on": "type"},
+    {"image": "frame4.png", "advance_on": "click 870 290 956 330|key return"},
+    {"image": "frame5.png"}
+  ]
+}
