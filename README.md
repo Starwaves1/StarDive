@@ -1,9 +1,12 @@
 # Star Dive
 
-Talk to your Mac. Claude operates it.
+Talk and Claude takes the action, like OpenAI Skydive!
 
-Dive is a menu-bar app for macOS. Hold the right Option key, say what you want, and let go. Dive starts the
-unmodified `claude -p` CLI with your Claude subscription and gives it one MCP server: Dive's own screen tools.
+Hold right option to speak, let go and Claude takes action. This worked surprisingly well when I used it with Sonnet 5.5!
+It is a menu bar app.
+
+
+Dive starts the unmodified `claude -p` CLI with your Claude subscription and gives it one MCP server: Dive's own screen tools.
 Claude takes screenshots, clicks, types, and draws on the screen while you watch. Press Esc twice to stop it.
 
 **Read the Claude terms before you use this.** Dive is for one person on their own Mac with their own
