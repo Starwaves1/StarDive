@@ -3,6 +3,6 @@
 set -e
 cd "$(dirname "$0")/.."
 F=/Library/Developer/CommandLineTools/Library/Developer/Frameworks
-exec swift test --scratch-path "$HOME/.local/share/dive/build" \
+exec swift test --scratch-path "$HOME/.local/share/stardive/build" \
   -Xswiftc -F$F -Xswiftc -Xfrontend -Xswiftc -disable-cross-import-overlays \
   -Xlinker -F$F -Xlinker -rpath -Xlinker $F "$@"

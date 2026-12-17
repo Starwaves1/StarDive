@@ -1,0 +1,14 @@
+Checking MCP server health…
+
+claude.ai Claude Docs: https://example.invalid/mcp - ✔ Connected
+claude.ai Mapbox: https://example.invalid/mcp - ✔ Connected
+claude.ai Wispr Flow: https://example.invalid/mcp - ✔ Connected
+claude.ai Spotify: https://example.invalid/mcp - ✔ Connected
+claude.ai Consensus: https://example.invalid/mcp - ✔ Connected
+claude.ai Google Drive: https://example.invalid/mcp - ✔ Connected
+claude.ai Notion: https://example.invalid/mcp - ✔ Connected
+claude.ai Gmail: https://example.invalid/mcp - ✔ Connected
+plugin:playwright:playwright: npx @playwright/mcp@latest - ✔ Connected
+plugin:discord:discord: bun run --cwd /path/redacted --shell=bun --silent start - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed
+plugin:imessage:imessage: bun run --cwd /path/redacted --shell=bun --silent start - ✘ Failed to connect — CONNECTION_CLOSED: Connection closed
+plugin:browser-use:browser-use: uvx --python 3.12 browser-use@latest --cli-mcp - ✔ Connected

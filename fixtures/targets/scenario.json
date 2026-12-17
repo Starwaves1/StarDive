@@ -1,0 +1,49 @@
+{
+ "width": 1024,
+ "height": 640,
+ "frames": [
+  {
+   "image": "frame0.png",
+   "advance_on": "click 112 200 192 280"
+  },
+  {
+   "image": "frame1.png",
+   "advance_on": "click 292 200 372 280"
+  },
+  {
+   "image": "frame2.png",
+   "advance_on": "click 472 200 552 280"
+  },
+  {
+   "image": "frame3.png",
+   "advance_on": "click 652 200 732 280"
+  },
+  {
+   "image": "frame4.png",
+   "advance_on": "click 832 200 912 280"
+  },
+  {
+   "image": "frame5.png",
+   "advance_on": "click 112 420 192 500"
+  },
+  {
+   "image": "frame6.png",
+   "advance_on": "click 292 420 372 500"
+  },
+  {
+   "image": "frame7.png",
+   "advance_on": "click 472 420 552 500"
+  },
+  {
+   "image": "frame8.png",
+   "advance_on": "click 652 420 732 500"
+  },
+  {
+   "image": "frame9.png",
+   "advance_on": "click 832 420 912 500"
+  },
+  {
+   "image": "frame10.png"
+  }
+ ]
+}

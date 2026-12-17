@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleIdentifier</key>
-	<string>dev.dive.app</string>
+	<string>dev.stardive.app</string>
 	<key>CFBundleName</key>
-	<string>Dive</string>
+	<string>Stardive</string>
 	<key>CFBundleDisplayName</key>
-	<string>Dive</string>
+	<string>Stardive</string>
 	<key>CFBundleExecutable</key>
-	<string>Dive</string>
+	<string>Stardive</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -21,8 +21,8 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Dive listens only while you hold the right Option key, and turns your speech into text on this Mac.</string>
+	<string>Stardive listens only while you hold the right Option key, and turns your speech into text on this Mac.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>Dive turns what you say into text on this Mac. Nothing is sent anywhere or saved.</string>
+	<string>Stardive turns what you say into text on this Mac. Nothing is sent anywhere or saved.</string>
 </dict>
 </plist>

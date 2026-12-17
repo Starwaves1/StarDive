@@ -1,0 +1,198 @@
+import Foundation
+
+/// The call toggle: two clean taps of one modifier key. A tap is that key alone, down and up within `tapMax`;
+/// a second tap starting within `gap` of the first one's release toggles. Any other key, modifier or mouse button in between,
+/// or holding the key, breaks it. The caller drops events Stardive posted itself.
+public struct DoubleTap: Sendable, Equatable {
+    public enum Event: Sendable, Equatable {
+        case down(Double), up(Double), other
+    }
+
+    public static let tapMax = 0.25
+    public static let gap = 0.4
+
+    private var downAt: Double?
+    private var clean = false
+    private var lastTapEnd: Double?
+
+    public init() {}
+
+    /// True when this event completes a double tap.
+    public mutating func feed(_ event: Event) -> Bool {
+        switch event {
+        case .down(let t):
+            downAt = t
+            clean = true
+            return false
+        case .other:
+            clean = false
+            lastTapEnd = nil
+            return false
+        case .up(let t):
+            defer { downAt = nil }
+            guard let start = downAt, clean, t - start < Self.tapMax else {
+                lastTapEnd = nil
+                return false
+            }
+            if let last = lastTapEnd, start - last <= Self.gap {
+                lastTapEnd = nil
+                return true
+            }
+            lastTapEnd = t
+            return false
+        }
+    }
+}
+
+/// Which modifier's double tap toggles a call (`call_hotkey`). Right ⌥ is push-to-talk, so it can't be one.
+public enum CallHotkey: String, Sendable {
+    case rightCommand = "right_command", rightControl = "right_control", rightShift = "right_shift", off
+
+    /// Virtual key code and its device-specific flag bit.
+    public var key: (code: UInt16, mask: UInt)? {
+        switch self {
+        case .rightCommand: (54, 0x10)
+        case .rightControl: (62, 0x2000)
+        case .rightShift: (60, 0x04)
+        case .off: nil
+        }
+    }
+}
+
+/// Cuts continuous speech into utterances: one ends after `silence` with no new words.
+public struct UtteranceSegmenter: Sendable, Equatable {
+    public var silence: TimeInterval
+    /// With a TV or music on, the quiet never comes; an utterance ends anyway after this long.
+    public static let maxLength: TimeInterval = 25
+    private var transcript = Transcript()
+    private var lastHeard: Date?
+    private var firstHeard: Date?
+
+    public init(silence: TimeInterval = 0.9) {
+        self.silence = silence
+    }
+
+    /// What the user is saying so far.
+    public var partial: String { transcript.text }
+
+    public mutating func heard(_ result: String, segmentEnded: Bool = false, at now: Date) {
+        let before = transcript.text
+        transcript.receive(result, segmentEnded: segmentEnded)
+        if transcript.text != before {
+            lastHeard = now
+            firstHeard = firstHeard ?? now
+        }
+    }
+
+    /// The finished utterance, once the user has been quiet for `silence`, or once it has run for `maxLength`.
+    public mutating func finished(at now: Date) -> String? {
+        guard let last = lastHeard, let first = firstHeard, !partial.isEmpty else { return nil }
+        let quiet = now.timeIntervalSince(last) >= silence - 1e-6
+        guard quiet || now.timeIntervalSince(first) >= Self.maxLength else { return nil }
+        defer { reset() }
+        return partial
+    }
+
+    public mutating func reset() {
+        transcript = Transcript()
+        lastHeard = nil
+        firstHeard = nil
+    }
+}
+
+extension Utterance {
+    /// What follows "Stardive", "hey Stardive" or "OK Stardive" at the start, or nil when it doesn't start that way.
+    /// "Star dive" (dictation may split it) and the old name "Dive" count too.
+    public static func afterWakeWord(_ text: String) -> String? {
+        let pattern = /^\s*(?:(?:hey|ok|okay)[,\s]+)?(?:star[\s-]*)?dive\b[,.!:\s]*/.ignoresCase()
+        guard let match = text.firstMatch(of: pattern) else { return nil }
+        let rest = String(text[match.range.upperBound...])
+        return rest.isEmpty ? nil : rest
+    }
+
+    /// "End call", "hang up", "end the call".
+    public static func isEndCall(_ text: String) -> Bool {
+        let words = words(text).filter { !["the", "please", "stardive", "star", "dive", "ok", "okay"].contains($0) }
+        return words == ["end", "call"] || words == ["hang", "up"] || words == ["stop", "call"]
+    }
+}
+
+/// The call as the pill shows it.
+public enum CallStatus: Sendable, Equatable {
+    case off
+    case listening(partial: String)
+    /// Another app holds the mic for a call, so Stardive isn't listening.
+    case paused
+    /// The user is dictating with Wispr or macOS dictation, so Stardive isn't listening.
+    case dictating
+    /// The mic changed or the recognizer failed; listening restarts.
+    case reconnecting
+
+    public enum Change: Sendable, Equatable { case pause, resume }
+
+    /// Checked every second on a call: pause while another app is on a call or the user's dictating, resume when it ends.
+    public mutating func update(otherCall: Bool, dictating: Bool) -> Change? {
+        let wanted: CallStatus? = otherCall ? .paused : dictating ? .dictating : nil
+        switch (self, wanted) {
+        case (.listening, let pause?):
+            self = pause
+            return .pause
+        case (.paused, nil), (.dictating, nil):
+            self = .listening(partial: "")
+            return .resume
+        case (.paused, let pause?), (.dictating, let pause?):
+            self = pause
+            return nil
+        default:
+            return nil
+        }
+    }
+
+    public mutating func otherCall(_ present: Bool) -> Change? {
+        update(otherCall: present, dictating: false)
+    }
+
+    public var pausedText: String? {
+        switch self {
+        case .paused: "Paused, you're in another call"
+        case .dictating: "Paused while you dictate"
+        case .reconnecting: "Reconnecting…"
+        default: nil
+        }
+    }
+
+    public static let pausedText = "Paused, you're in another call"
+}
+
+/// What the user is saying right now on a call: Stardive's input waits while the user speaks, and a stop phrase acts on the partial
+/// transcript once it has stood for `stopHold` (so a passing "stop…" in "stop the music" doesn't fire).
+public struct CallSpeech: Sendable, Equatable {
+    public static let stopHold: TimeInterval = 0.3
+
+    public private(set) var speaking = false
+    private var stopSince: Date?
+
+    public init() {}
+
+    /// A new partial transcript. True when the task should stop now.
+    public mutating func partial(_ text: String, at now: Date) -> Bool {
+        speaking = !text.isEmpty
+        guard Utterance.isStop(text) else {
+            stopSince = nil
+            return false
+        }
+        stopSince = stopSince ?? now
+        return due(at: now)
+    }
+
+    /// Checked between partials.
+    public func due(at now: Date) -> Bool {
+        stopSince.map { now.timeIntervalSince($0) >= Self.stopHold - 1e-6 } ?? false
+    }
+
+    /// The utterance ended (sent, or acted on as a stop).
+    public mutating func resolved() {
+        speaking = false
+        stopSince = nil
+    }
+}

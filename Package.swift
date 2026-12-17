@@ -2,11 +2,11 @@
 import PackageDescription
 
 let package = Package(
-    name: "Dive",
+    name: "Stardive",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "DiveCore"),
-        .executableTarget(name: "Dive", dependencies: ["DiveCore"]),
-        .testTarget(name: "DiveCoreTests", dependencies: ["DiveCore"]),
+        .target(name: "StardiveCore"),
+        .executableTarget(name: "Stardive", dependencies: ["StardiveCore"]),
+        .testTarget(name: "StardiveCoreTests", dependencies: ["StardiveCore"], exclude: ["Fixtures"]),
     ]
 )
